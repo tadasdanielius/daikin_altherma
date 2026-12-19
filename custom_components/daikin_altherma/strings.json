@@ -27,6 +27,17 @@
       "invalid_response": "The adapter did not provide the expected local Daikin API response. Check that this is the adapter address. A reachable web page or working Onecta app does not confirm local API support. See the integration README troubleshooting section and Settings > System > Logs for details."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Hot water tank",
+        "description": "Enable this only if your tank accepts temperature changes even though the adapter reports the setpoint as read-only. The tank's temperature limits and weather-dependent mode still apply.",
+        "data": {
+          "allow_dhw_setpoint": "Allow hot water temperature changes when reported as read-only"
+        }
+      }
+    }
+  },
   "entity": {
     "select": {
       "operation_mode": {

@@ -101,12 +101,16 @@ async def read_unit_details(api, status, details):
             if function == "function/SpaceHeating"
             else api.HWT_device_info
         )
+        # Older Home Assistant versions construct DeviceInfo as a plain dict.
+        model = (
+            info.get("model")
+            if isinstance(info, dict)
+            else getattr(info, "model", None)
+        )
         values = details[function] = {}
         for key in detail_keys(profile):
             try:
-                values[key] = await read_detail(
-                    controller, key, profile, (info or {}).get("model")
-                )
+                values[key] = await read_detail(controller, key, profile, model)
             except (ClientError, OSError) as err:
                 # A delayed response must not be consumed by the next request.
                 _LOGGER.debug("Optional Daikin read interrupted: %s", err)

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from homeassistant.helpers.entity import DeviceInfo
 from pyaltherma.errors import AlthermaException
 
 from custom_components.daikin_altherma import AlthermaEntryData, sensor, switch
@@ -21,14 +22,20 @@ async def entities_for(platform, coordinator, api):
 
 
 @pytest.mark.parametrize(
-    "model,name", [("D2CND24", "Automatic 1"), ("other", "Schedule 1")]
+    "info,name",
+    [
+        (DeviceInfo(model="D2CND24"), "Automatic 1"),
+        (SimpleNamespace(model="D2CND24"), "Automatic 1"),
+        ({"model": "D2CND24"}, "Automatic 1"),
+        (DeviceInfo(model="other"), "Schedule 1"),
+    ],
 )
-async def test_d2cnd_cached_entities(api_factory, coordinator, model, name):
+async def test_d2cnd_cached_entities(api_factory, coordinator, info, name, caplog):
     api = api_factory(tank=False)
     unit = api.device.climate_control
     unit.unit.operations["TargetTemperature"] = {}
     api.space_heating_status["operations"]["TargetTemperature"] = 20.5
-    api.space_heating_device_info["model"] = model
+    api._space_heating_device_info = info
     profile = {
         "Error": {},
         "Schedule": {
@@ -74,6 +81,7 @@ async def test_d2cnd_cached_entities(api_factory, coordinator, model, name):
         "weekday": ["00:00 heating_night", "08:00 heating_day", "10:30 heating_night"]
     }
     assert unit.read.await_count == 4
+    assert "DeviceInfo.get(" not in caplog.text
 
 
 @pytest.mark.parametrize(

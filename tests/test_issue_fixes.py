@@ -5,15 +5,104 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+from homeassistant.components.water_heater import WaterHeaterEntityFeature
 from homeassistant.const import UnitOfTemperature
-from pyaltherma.controllers import AlthermaUnitController
+from homeassistant.exceptions import HomeAssistantError
+from pyaltherma.controllers import AlthermaUnitController, AlthermaWaterTankController
 from pyaltherma.profile import AlthermaUnit
 
-from custom_components.daikin_altherma import AlthermaEntryData, sensor
+from custom_components.daikin_altherma import AlthermaEntryData, sensor, water_heater
 from custom_components.daikin_altherma.binary_sensor import AlthermaUnitProblemSensor
+from custom_components.daikin_altherma.config_flow import DaikinAlthermaConfigFlow
 from custom_components.daikin_altherma.connection import DaikinWSConnection
-from custom_components.daikin_altherma.const import DOMAIN
+from custom_components.daikin_altherma.const import CONF_ALLOW_DHW_SETPOINT, DOMAIN
 from custom_components.daikin_altherma.water_heater import AlthermaWaterHeater
+
+
+async def test_read_only_tank_opt_in(api_factory, coordinator, caplog):
+    """Replay #131 through the options flow and the pinned pyaltherma controller."""
+    key = "DomesticHotWaterTemperatureHeating"
+    schema = {
+        "Power": ["on", "standby"],
+        "OperationMode": ["heating"],
+        "TargetTemperature": {"heating": {}},
+        key: {"minValue": 30.0, "maxValue": 60.0, "stepValue": 1.0, "settable": False},
+        "powerful": ["0", "1"],
+    }
+    api = api_factory(schema=schema)
+    api.water_tank_status["operations"].update({key: 60, "TargetTemperature": 60})
+    api.water_tank_status["states"].update(
+        WeatherDependentState=False, InstallerState=True
+    )
+    conn = api.device.ws_connection
+    conn.request = AsyncMock()
+    api.device.hot_water_tank = AlthermaWaterTankController(
+        AlthermaUnit(1, {"Operation": schema}), conn
+    )
+    hass = SimpleNamespace(data={DOMAIN: {"one": AlthermaEntryData(api, coordinator)}})
+    entry = SimpleNamespace(entry_id="one", options={})
+    add = Mock()
+    await water_heater.async_setup_entry(hass, entry, add)
+    (heater,) = add.call_args.args[0]
+    feature = WaterHeaterEntityFeature.TARGET_TEMPERATURE
+    assert not heater.supported_features & feature
+    assert heater.native_target_temperature == 60
+    with pytest.raises(HomeAssistantError):
+        await heater.async_set_temperature(temperature=55)
+    conn.request.assert_not_awaited()
+
+    flow = DaikinAlthermaConfigFlow.async_get_options_flow(entry)
+    form = await flow.async_step_init()
+    assert form["data_schema"]({}) == {CONF_ALLOW_DHW_SETPOINT: False}
+    result = await flow.async_step_init({CONF_ALLOW_DHW_SETPOINT: True})
+    entry.options = result["data"]
+    assert heater.supported_features & feature
+    assert (heater.min_temp, heater.max_temp) == (30, 60)
+    for value in (29, 61, float("nan"), float("inf")):
+        with pytest.raises(HomeAssistantError):
+            await heater.async_set_temperature(temperature=value)
+    conn.request.assert_not_awaited()
+    await heater.async_set_temperature(temperature=55)
+    conn.request.assert_awaited_once_with(
+        f"/[0]/MNAE/1/Operation/{key}", payload={"con": 55.0, "cnf": "text/plain:0"}
+    )
+    assert "operation is not settable" not in caplog.text
+    assert schema[key]["settable"] is False
+    coordinator.async_request_refresh.assert_awaited_once()
+    flow = DaikinAlthermaConfigFlow.async_get_options_flow(entry)
+    assert (await flow.async_step_init())["data_schema"]({}) == entry.options
+    entry.options = (await flow.async_step_init({CONF_ALLOW_DHW_SETPOINT: False}))[
+        "data"
+    ]
+    assert not heater.supported_features & feature
+
+
+@pytest.mark.parametrize(
+    "key,limits,weather",
+    [
+        ("DomesticHotWaterTemperatureHeating", {"minValue": 30, "maxValue": 60}, True),
+        ("TargetTemperature", {"minValue": 30, "maxValue": 60}, False),
+        ("DomesticHotWaterTemperatureHeating", {"maxValue": 60}, False),
+        ("DomesticHotWaterTemperatureHeating", {"minValue": 30}, False),
+        (
+            "DomesticHotWaterTemperatureHeating",
+            {"minValue": 30, "maxValue": float("inf")},
+            False,
+        ),
+        ("DomesticHotWaterTemperatureHeating", {"minValue": 60, "maxValue": 30}, False),
+    ],
+)
+async def test_tank_opt_in_preserves_restrictions(
+    api_factory, coordinator, key, limits, weather
+):
+    api = api_factory(schema={key: {**limits, "settable": False}})
+    api.water_tank_status["states"]["WeatherDependentState"] = weather
+    entry = SimpleNamespace(options={CONF_ALLOW_DHW_SETPOINT: True})
+    heater = AlthermaWaterHeater(coordinator, api, entry)
+    assert not heater.supported_features & WaterHeaterEntityFeature.TARGET_TEMPERATURE
+    with pytest.raises(HomeAssistantError):
+        await heater.async_set_temperature(temperature=55)
+    api.device.hot_water_tank.call_operation.assert_not_awaited()
 
 
 async def test_ha_publishes_water_heater_temperatures(hass, api_factory, coordinator):

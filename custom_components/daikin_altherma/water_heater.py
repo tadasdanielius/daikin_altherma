@@ -10,7 +10,8 @@ from homeassistant.components.water_heater import (
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.exceptions import HomeAssistantError
 
-from . import DOMAIN, AlthermaAPI, validate_temperature
+from . import DOMAIN, AlthermaAPI, temperature_value, validate_temperature
+from .const import CONF_ALLOW_DHW_SETPOINT
 from .entity import AlthermaEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,7 +33,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     if api.HWT_device_info is not None:
         coordinator = data.coordinator
         async_add_entities(
-            [AlthermaWaterHeater(coordinator, api)], update_before_add=False
+            [AlthermaWaterHeater(coordinator, api, entry)], update_before_add=False
         )
     else:
         _LOGGER.debug("No hot water tank unit advertised")
@@ -43,8 +44,9 @@ class AlthermaWaterHeater(AlthermaEntity, WaterHeaterEntity):
     _attr_operation_list = OPERATION_LIST
     _attr_supported_features = SUPPORT_FLAGS_HEATER
 
-    def __init__(self, coordinator, api: AlthermaAPI):
+    def __init__(self, coordinator, api: AlthermaAPI, entry=None):
         super().__init__(coordinator, api)
+        self._adapter_entry = entry
         self._attr_name = "Domestic Hot Water Tank"
         self._attr_operation_list = OPERATION_LIST
         device = api.device
@@ -63,14 +65,20 @@ class AlthermaWaterHeater(AlthermaEntity, WaterHeaterEntity):
         return self._attr_device_info
 
     async def async_set_temperature(self, **kwargs):
-        if not self._is_settable_target_temp():
+        target = self._writable_target()
+        if target is None:
             raise HomeAssistantError(
                 "Target temperature is not writable in the current mode"
             )
-        key, config = self._api.water_tank_temperature_operation
+        key, config = target
+        # Skip pyaltherma's advisory check only for an explicitly allowed override.
+        options = {}
+        if config.get("settable") is False:
+            config = {**config, "settable": True}
+            options["validate"] = False
         temperature = validate_temperature(kwargs.get(ATTR_TEMPERATURE), config)
         await self._api.async_execute(
-            self._api.device.hot_water_tank.call_operation, key, temperature
+            self._api.device.hot_water_tank.call_operation, key, temperature, **options
         )
         await self.coordinator.async_request_refresh()
 
@@ -78,25 +86,33 @@ class AlthermaWaterHeater(AlthermaEntity, WaterHeaterEntity):
         await self._api.async_set_water_tank_state(operation_mode)
         await self.coordinator.async_request_refresh()
 
-    def _is_settable_target_temp(self):
+    def _writable_target(self):
+        """Use the same capability checks for the UI and every service call."""
         key, config = self._api.water_tank_temperature_operation
-        return bool(
-            key
-            and config.get("settable", True)
-            and "minValue" in config
-            and "maxValue" in config
-            and not self._get_status()
-            .get("states", {})
-            .get("WeatherDependentState", False)
-        )
-
-    def _get_status(self):
-        return self._api.water_tank_status
+        states = self._api.water_tank_status.get("states", {})
+        if not key or states.get("WeatherDependentState", False):
+            return None
+        minimum = temperature_value(config.get("minValue"))
+        maximum = temperature_value(config.get("maxValue"))
+        if minimum is None or maximum is None or minimum > maximum:
+            return None
+        if config.get("settable", True):
+            return key, config
+        # Some tanks accept this operation despite advertising it as read-only.
+        # Read live entry options so the next poll reflects any change.
+        if (
+            key == "DomesticHotWaterTemperatureHeating"
+            and config.get("settable") is False
+            and self._adapter_entry is not None
+            and self._adapter_entry.options.get(CONF_ALLOW_DHW_SETPOINT) is True
+        ):
+            return key, config
+        return None
 
     @property
     def supported_features(self):
         features = WaterHeaterEntityFeature.OPERATION_MODE
-        if self._is_settable_target_temp():
+        if self._writable_target() is not None:
             features |= WaterHeaterEntityFeature.TARGET_TEMPERATURE
         return features
 

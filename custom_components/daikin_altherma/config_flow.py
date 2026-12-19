@@ -14,6 +14,7 @@ import voluptuous as vol
 from aiohttp import ClientError, WSServerHandshakeError
 from homeassistant import config_entries
 from homeassistant.const import CONF_HOST
+from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import DiscoveryInfoType
@@ -21,7 +22,7 @@ from pyaltherma.controllers import AlthermaController
 from pyaltherma.errors import AlthermaException
 
 from .connection import DaikinWSConnection, async_close_connection
-from .const import DOMAIN, TIMEOUT
+from .const import CONF_ALLOW_DHW_SETPOINT, DOMAIN, TIMEOUT
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -69,6 +70,11 @@ def setup_error_reason(error: Exception) -> str:
 
 class DaikinAlthermaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        return DaikinOptionsFlow(config_entry.options)
 
     def __init__(self):
         self.device_info: dict = None
@@ -179,4 +185,30 @@ class DaikinAlthermaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_create_entry(title=title, data={CONF_HOST: self.host})
         return self.async_show_form(
             step_id="zeroconf_confirm", description_placeholders=self.device_info
+        )
+
+
+class DaikinOptionsFlow(config_entries.OptionsFlow):
+    """Configure compatibility settings for one adapter."""
+
+    def __init__(self, options):
+        self._current_options = options
+
+    async def async_step_init(self, user_input=None):
+        if user_input is not None:
+            return self.async_create_entry(
+                title="", data={**self._current_options, **user_input}
+            )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_ALLOW_DHW_SETPOINT,
+                        default=self._current_options.get(
+                            CONF_ALLOW_DHW_SETPOINT, False
+                        ),
+                    ): bool,
+                }
+            ),
         )

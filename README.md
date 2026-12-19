@@ -101,6 +101,20 @@ This integration allows to control the following options
  - Turn on/off
  - Operation mode
 
+## Hot water tanks that report a read-only setpoint
+
+Some adapters report the hot water setpoint as read-only even when the tank
+accepts changes. If this affects your tank, as in [issue #131](https://github.com/tadasdanielius/daikin_altherma/issues/131),
+open **Settings → Devices & services → Daikin Altherma HVAC** and select
+**Configure** for the affected adapter. Enable **Allow hot water temperature
+changes when reported as read-only** and save. The control should appear
+after the next successful poll.
+
+This option is off by default. It applies only to `DomesticHotWaterTemperatureHeating`.
+The tank must report valid minimum and maximum temperatures. Weather-dependent
+mode still blocks manual changes. After using `water_heater.set_temperature`,
+check that the tank reports the new target.
+
 ## Screenshots
 
 ![Daikin Altherma space heating and domestic hot water](https://raw.githubusercontent.com/tadasdanielius/daikin_altherma/main/img/ha_altherma1.png)
