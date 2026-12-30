@@ -16,6 +16,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -106,6 +107,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = AlthermaEntryData(
         api, coordinator
     )
+    serial_number = getattr(api, "_info", {}).get("serial_number")
+    if serial_number:
+        device_registry = dr.async_get(hass)
+        device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, serial_number)},
+            manufacturer=api._info.get("manufacturer", "Daikin"),
+            model=api._info.get("model_name"),
+            sw_version=api._info.get("firmware"),
+        )
     try:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except BaseException:
@@ -332,6 +343,23 @@ class AlthermaAPI:
     @property
     def space_heating_device_info(self):
         return self._space_heating_device_info
+
+    @property
+    def adapter_device_info(self) -> DeviceInfo | None:
+        if not self._info or "serial_number" not in self._info:
+            return None
+        model = self._info.get("model_name") or "LAN Adapter"
+        mac = self._info.get("mac") or self._info.get("mac_address")
+        connections = {("mac", mac)} if mac else set()
+        return DeviceInfo(
+            identifiers={(DOMAIN, f"{self._info['serial_number']} Adapter")},
+            connections=connections,
+            name=f"{model} Adapter",
+            manufacturer=self._info.get("manufacturer", "Daikin"),
+            model=model,
+            sw_version=self._info.get("firmware"),
+            via_device=(DOMAIN, self._info["serial_number"]),
+        )
 
     @property
     def water_tank_operation(self):

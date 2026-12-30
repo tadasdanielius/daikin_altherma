@@ -136,7 +136,18 @@ async def test_tank_sensors_follow_cached_water_heater(
     hass = SimpleNamespace(data={DOMAIN: {"one": AlthermaEntryData(api, coordinator)}})
     add = Mock()
     await sensor.async_setup_entry(hass, SimpleNamespace(entry_id="one"), add)
-    current, target = add.call_args.args[0]
+    current, target = [
+        e
+        for e in add.call_args.args[0]
+        if not isinstance(
+            e,
+            (
+                sensor.AdapterTimeSensor,
+                sensor.AdapterIpAddressSensor,
+                sensor.AdapterMacAddressSensor,
+            ),
+        )
+    ]
     heater = AlthermaWaterHeater(coordinator, api)
     assert current.name == "Water Tank Current Temperature"
     assert target.name == "Water Tank Target Temperature"
@@ -181,7 +192,17 @@ async def test_only_advertised_tank_sensors_are_created(
     hass = SimpleNamespace(data={DOMAIN: {"one": AlthermaEntryData(api, coordinator)}})
     add = Mock()
     await sensor.async_setup_entry(hass, SimpleNamespace(entry_id="one"), add)
-    entities = add.call_args.args[0]
+    entities = [
+        e for e in add.call_args.args[0]
+        if not isinstance(
+            e,
+            (
+                sensor.AdapterTimeSensor,
+                sensor.AdapterIpAddressSensor,
+                sensor.AdapterMacAddressSensor,
+            ),
+        )
+    ]
     assert len(entities) == int(current) + int(target)
     if current:
         assert entities[0].native_value == 42

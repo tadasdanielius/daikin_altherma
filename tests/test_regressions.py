@@ -398,10 +398,18 @@ async def test_concurrent_adapter_setup_and_unload(hass, api_factory, monkeypatc
                         entity.coordinator
                         is hass.data[DOMAIN][entry.entry_id].coordinator
                     )
-
+    monkeypatch.setattr(integration, "setup_api_instance", setup_api)
+    monkeypatch.setattr(
+        integration.dr,
+        "async_get",
+        lambda _hass: SimpleNamespace(async_get_or_create=Mock()),
+    )
+    entries = [make_entry("one"), make_entry("two")]
+    entries_by_id = {entry.entry_id: entry for entry in entries}
     hass.config_entries = SimpleNamespace(
         async_forward_entry_setups=forward,
         async_unload_platforms=AsyncMock(return_value=True),
+        async_get_entry=entries_by_id.get,
     )
     monkeypatch.setattr(integration, "setup_api_instance", setup_api)
     entries = [make_entry("one"), make_entry("two")]
@@ -492,9 +500,18 @@ async def test_real_coordinator_tracks_failure_and_recovery(
 ):
     api = api_factory()
     monkeypatch.setattr(integration, "setup_api_instance", AsyncMock(return_value=api))
+    entry = make_entry("one")
+    api = api_factory()
+    monkeypatch.setattr(integration, "setup_api_instance", AsyncMock(return_value=api))
+    monkeypatch.setattr(
+        integration.dr,
+        "async_get",
+        lambda _hass: SimpleNamespace(async_get_or_create=Mock()),
+    )
     hass.config_entries = SimpleNamespace(
         async_forward_entry_setups=AsyncMock(),
         async_unload_platforms=AsyncMock(return_value=True),
+        async_get_entry=lambda entry_id: entry,
     )
     entry = make_entry("one")
     await setup_in_context(hass, entry)
@@ -520,9 +537,18 @@ async def test_real_coordinator_tracks_failure_and_recovery(
 async def test_command_refresh_not_throttled(hass, api_factory, monkeypatch):
     api = api_factory()
     monkeypatch.setattr(integration, "setup_api_instance", AsyncMock(return_value=api))
+    entry = make_entry("one")
+    api = api_factory()
+    monkeypatch.setattr(integration, "setup_api_instance", AsyncMock(return_value=api))
+    monkeypatch.setattr(
+        integration.dr,
+        "async_get",
+        lambda _hass: SimpleNamespace(async_get_or_create=Mock()),
+    )
     hass.config_entries = SimpleNamespace(
         async_forward_entry_setups=AsyncMock(),
         async_unload_platforms=AsyncMock(return_value=True),
+        async_get_entry=lambda entry_id: entry,
     )
     entry = make_entry("one")
     await setup_in_context(hass, entry)

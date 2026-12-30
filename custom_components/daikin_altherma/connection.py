@@ -24,18 +24,25 @@ BOOLEAN_STATES = frozenset(
 class DaikinWSConnection(BaseConnection):
     """Handle protocol flags and cleanup before the first successful connection."""
 
+    last_adapter_time: str | None = None
+
     async def request(self, dest, *args, **kwargs):
         response = await super().request(dest, *args, **kwargs)
-        state = dest.rsplit("/UnitStatus/", 1)[-1].removesuffix("/la")
-        if (
-            "/UnitStatus/" in dest
-            and state in BOOLEAN_STATES
-            and isinstance(response, dict)
-        ):
-            # pyaltherma 0.0.21 calls bool(con); bool("0") and bool("false")
-            # are True. Normalize flags before that conversion loses the value.
+        if isinstance(response, dict):
             content = response.get("m2m:rsp", {}).get("pc", {}).get("m2m:cin", {})
-            if "con" in content:
+            if isinstance(content, dict) and (ct := content.get("ct")):
+                if self.last_adapter_time is None or ct > self.last_adapter_time:
+                    self.last_adapter_time = ct
+
+            state = dest.rsplit("/UnitStatus/", 1)[-1].removesuffix("/la")
+            if (
+                "/UnitStatus/" in dest
+                and state in BOOLEAN_STATES
+                and isinstance(content, dict)
+                and "con" in content
+            ):
+                # pyaltherma 0.0.21 calls bool(con); bool("0") and bool("false")
+                # are True. Normalize flags before that conversion loses the value.
                 content["con"] = state_flag(content["con"])
         return response
 
