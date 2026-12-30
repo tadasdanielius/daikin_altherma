@@ -56,6 +56,15 @@
           "heating": "Heating",
           "standby": "Standby"
         }
+      },
+      "adapter_time": {
+        "name": "Adapter time"
+      },
+      "adapter_ip_address": {
+        "name": "IP address"
+      },
+      "adapter_mac_address": {
+        "name": "MAC address"
       }
     }
   }

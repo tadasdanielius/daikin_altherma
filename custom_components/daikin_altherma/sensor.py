@@ -1,3 +1,4 @@
+from datetime import datetime
 import logging
 
 from homeassistant.components.sensor import (
@@ -7,6 +8,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfTemperature
 from homeassistant.helpers.typing import StateType
+from homeassistant.util import dt as dt_util
 
 from . import DOMAIN, AlthermaAPI, temperature_value
 from .details import UNIT_NAMES, detail_keys, detail_profiles
@@ -155,6 +157,18 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     except Exception:
         _LOGGER.warning("consumption information could not be added", exc_info=True)
+
+    if api.adapter_device_info is not None:
+        entities.extend(
+            [
+                AdapterTimeSensor(coordinator, api),
+                AdapterIpAddressSensor(coordinator, api),
+            ]
+        )
+        info = getattr(api, "_info", None) or {}
+        if info.get("mac") or info.get("mac_address"):
+            entities.append(AdapterMacAddressSensor(coordinator, api))
+
     async_add_entities(entities, update_before_add=False)
 
 
@@ -381,3 +395,74 @@ class ConsumptionSensor(AlthermaEntity, SensorEntity):
     @property
     def device_info(self):
         return self._attr_device_info
+
+
+class AdapterTimeSensor(AlthermaEntity, SensorEntity):
+    """Diagnostic sensor reporting the Daikin LAN adapter's clock time."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_has_entity_name = True
+    _attr_name = "Adapter time"
+    _attr_translation_key = "adapter_time"
+
+    def __init__(self, coordinator, api: AlthermaAPI) -> None:
+        super().__init__(coordinator, api)
+        self._attr_unique_id = f"{api.host}_adapter_time"
+        self._attr_device_info = api.adapter_device_info
+
+    @property
+    def native_value(self) -> datetime | None:
+        raw = getattr(self._api.device.ws_connection, "last_adapter_time", None)
+        if not raw:
+            return None
+        try:
+            # Normalize the adapter's wall-clock time to HA's configured timezone
+            cleaned = raw.strip()
+            if "T" in cleaned and len(cleaned) >= 15:
+                parsed = datetime.strptime(cleaned[:15], "%Y%m%dT%H%M%S")
+            else:
+                parsed = datetime.strptime(cleaned, "%a, %d %b %Y %H:%M:%S %z")
+            return parsed.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
+        except (ValueError, TypeError):
+            _LOGGER.debug("Unable to parse Daikin adapter timestamp: %r", raw)
+            return None
+
+
+class AdapterIpAddressSensor(AlthermaEntity, SensorEntity):
+    """Diagnostic sensor reporting the Daikin LAN adapter's IP address."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = True
+    _attr_has_entity_name = True
+    _attr_name = "IP address"
+    _attr_translation_key = "adapter_ip_address"
+
+    def __init__(self, coordinator, api: AlthermaAPI) -> None:
+        super().__init__(coordinator, api)
+        self._attr_unique_id = f"{api.host}_adapter_ip_address"
+        self._attr_device_info = api.adapter_device_info
+
+    @property
+    def native_value(self) -> StateType:
+        return self._api.host
+
+
+class AdapterMacAddressSensor(AlthermaEntity, SensorEntity):
+    """Diagnostic sensor reporting the Daikin LAN adapter's MAC address."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = True
+    _attr_has_entity_name = True
+    _attr_name = "MAC address"
+    _attr_translation_key = "adapter_mac_address"
+
+    def __init__(self, coordinator, api: AlthermaAPI) -> None:
+        super().__init__(coordinator, api)
+        self._attr_unique_id = f"{api.host}_adapter_mac_address"
+        self._attr_device_info = api.adapter_device_info
+
+    @property
+    def native_value(self) -> StateType:
+        info = getattr(self._api, "_info", None) or {}
+        return info.get("mac") or info.get("mac_address")
